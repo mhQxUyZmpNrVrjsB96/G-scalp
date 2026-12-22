@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and Q-SCALP quantitative model preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner" },
+        "email": { "type": "string", "description": "Verified email address" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "photoUrl": { "type": "string", "description": "Optional avatar URL" },
+        "preferredTimeframe": { "type": "string", "enum": ["1m", "5m"] },
+        "defaultAsset": { "type": "string", "description": "Default user-facing perpetual ticker e.g. BTC, ETH, SOL, XRP, DOGE" },
+        "favoriteTickers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "User-selected watchlist tickers displayed on the Home screen (max 30)"
+        },
+        "notificationsEnabled": { "type": "boolean", "description": "Whether favorable setup alerts and push notifications are enabled" },
+        "notificationScope": { "type": "string", "enum": ["FAVORITES", "ALL"], "description": "Notify only for favoriteTickers or for all Kraken perpetuals" },
+        "fcmToken": { "type": "string", "description": "Firebase Cloud Messaging device registration token for closed-app push notifications" },
+        "autoSave": { "type": "boolean" },
+        "kSl": { "type": "number" },
+        "kTp1": { "type": "number" },
+        "kTp2": { "type": "number" },
+        "kTp3": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on create" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "displayName", "preferredTimeframe", "defaultAsset", "autoSave", "kSl", "kTp1", "kTp2", "kTp3", "createdAt", "updatedAt"]
+    },
+    "PredictionRecord": {
+      "title": "PredictionRecord",
+      "description": "Immutable quantitative scalping analysis snapshot with virtual outcome tracking",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "symbol": { "type": "string", "description": "User-facing Kraken perpetual ticker e.g. BTC, ETH, XRP, DOGE" },
+        "contractId": { "type": "string", "description": "Kraken Derivatives perpetual contract ID e.g. PF_XBTUSD" },
+        "timeframe": { "type": "string", "enum": ["1m", "5m"] },
+        "direction": { "type": "string", "enum": ["LONG", "SHORT", "ATTENDERE", "INVALID"] },
+        "trafficLight": { "type": "string", "enum": ["GREEN", "YELLOW", "RED"] },
+        "referencePrice": { "type": "number" },
+        "entryPrice": { "type": "number" },
+        "stopLoss": { "type": "number" },
+        "tp1": { "type": "number" },
+        "tp2": { "type": "number" },
+        "tp3": { "type": "number" },
+        "quantScoreLong": { "type": "integer" },
+        "quantScoreShort": { "type": "integer" },
+        "dataCoverage": { "type": "integer" },
+        "dataQuality": { "type": "string", "enum": ["VALID", "PROXY", "STALE", "MISSING", "INVALID"] },
+        "modelVersion": { "type": "string" },
+        "probValidationStatus": { "type": "string", "enum": ["UNVALIDATED_ND", "VALIDATED"] },
+        "probTp1": { "type": "number" },
+        "probTp2": { "type": "number" },
+        "probTp3": { "type": "number" },
+        "probSl": { "type": "number" },
+        "explanation": { "type": "string" },
+        "risks": { "type": "string" },
+        "indicatorSummary": { "type": "string" },
+        "trackingStatus": { "type": "string", "enum": ["WATCHING", "ACTIVE", "TARGET_1_HIT", "TARGET_2_HIT", "TARGET_3_HIT", "STOP_HIT", "EXPIRED", "AMBIGUOUS", "INVALIDATED"] },
+        "tp1Hit": { "type": "boolean" },
+        "tp2Hit": { "type": "boolean" },
+        "tp3Hit": { "type": "boolean" },
+        "slHit": { "type": "boolean" },
+        "ambiguous": { "type": "boolean" },
+        "lastCheckedPrice": { "type": "number" },
+        "lastEventNote": { "type": "string" },
+        "expiryEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "symbol", "contractId", "timeframe", "direction", "trafficLight", "referencePrice", "entryPrice", "stopLoss", "tp1", "tp2", "tp3", "quantScoreLong", "quantScoreShort", "dataCoverage", "dataQuality", "modelVersion", "probValidationStatus", "explanation", "risks", "indicatorSummary", "trackingStatus", "tp1Hit", "tp2Hit", "tp3Hit", "slHit", "ambiguous", "expiryEpochMs", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile and Q-SCALP quantitative settings"
+    },
+    "/users/{userId}/predictions/{predictionId}": {
+      "schema": { "$ref": "#/entities/PredictionRecord" },
+      "description": "Per-user immutable Q-SCALP prediction snapshots and virtual tracking outcomes"
+    }
+  }
+}

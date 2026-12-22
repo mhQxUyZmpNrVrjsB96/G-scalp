@@ -1,0 +1,676 @@
+Q-SCALP — SPECIFICA COMPLETA PER LA CREAZIONE DELL'APP
+Documento da incollare in un AI app builder o consegnare a uno sviluppatore.
+
+================================================================
+1. OBIETTIVO DEL PRODOTTO
+================================================================
+
+Realizza Q-SCALP, un'applicazione quantitativa per analisi e supporto decisionale nello scalping di criptovalute tramite dati pubblici di Kraken Derivatives.
+
+L'utente inserisce BTC, ETH o SOL e preme ANALIZZA. L'app recupera i dati di mercato, calcola indicatori e score e restituisce un report immediato con:
+- semaforo verde/giallo/rosso;
+- indicazione LONG, SHORT oppure ATTENDERE;
+- Quant Score LONG e SHORT;
+- copertura e qualità dei dati;
+- prezzo/area di ingresso;
+- Stop Loss (SL);
+- tre Take Profit (TP1, TP2, TP3);
+- probabilità statistiche di raggiungimento di ciascun TP e dello SL, solo se validate;
+- motivazioni e principali rischi.
+
+Q-SCALP è esclusivamente uno strumento di analisi. NON deve inviare ordini, aprire o chiudere posizioni, né gestire fondi o account di trading Kraken. L'utente opera manualmente su Kraken.
+
+I calcoli finanziari devono essere deterministici, riproducibili e testabili. Un eventuale componente AI può spiegare i risultati, ma non può inventare o modificare indicatori, score, probabilità o livelli.
+
+================================================================
+2. ACCESSO PUBBLICO E ACCOUNT
+================================================================
+
+Progettare un prodotto multiutente utilizzabile da chiunque:
+- web app responsive per desktop, tablet e smartphone;
+- registrazione, login, logout e recupero password;
+- account personale e dati separati per utente;
+- storico privato delle analisi salvate;
+- statistiche personali;
+- ruoli utente e amministratore;
+- predisposizione a PWA e successiva pubblicazione Android/iOS;
+- predisposizione a piani Free, Pro e Premium configurabili lato server.
+
+Non rendere obbligatoria una connessione all'account Kraken. Non chiedere credenziali Kraken o chiavi API private.
+
+================================================================
+3. MERCATO E STRUMENTI
+================================================================
+
+Usare Kraken Derivatives, NON confondere con Kraken Spot.
+
+Strumenti iniziali:
+- BTC-PERP
+- ETH-PERP
+- SOL-PERP
+
+L'utente deve poter digitare semplicemente BTC, ETH o SOL. Il backend deve risolvere il simbolo nel corretto identificativo del contratto perpetual tramite mapping ufficiale aggiornabile. Verificare sempre gli identificativi e gli endpoint nella documentazione ufficiale Kraken Derivatives.
+
+Timeframe:
+- 1 minuto per timing e setup;
+- 5 minuti per conferma del trend e contesto.
+
+L'analisi è on-demand: l'utente sceglie il simbolo e richiede l'analisi. Non è necessario analizzare continuamente tutti i mercati. Un eventuale comando “Analizza tutti” può essere aggiunto in seguito.
+
+================================================================
+4. DATI DI MERCATO KRAKEN
+================================================================
+
+Usare API pubbliche ufficiali Kraken Derivatives, nei limiti di ciò che è effettivamente disponibile:
+- last price;
+- bid, ask e spread;
+- OHLCV 1m e 5m;
+- trade pubblici e timestamp;
+- order book L2 e profondità;
+- Open Interest;
+- Funding Rate;
+- Mark Price;
+- Index Price;
+- metadati dei contratti: tick size, lot size, contract multiplier, valuta e regole quantità.
+
+Usare WebSocket per i flussi live ove disponibili e REST per storico, sincronizzazione e recupero dei gap.
+
+Requisiti di qualità:
+- timestamp UTC;
+- heartbeat e stato connessione;
+- riconnessione automatica;
+- recupero dei dati mancanti;
+- deduplicazione eventi;
+- controlli di sequenza e coerenza;
+- stale-data detection;
+- verifica spread e liquidità;
+- logging strutturato;
+- nessuna interpolazione silenziosa;
+- nessun dato inventato.
+
+Ogni valore/indicatore deve esporre fonte, timestamp, timeframe, parametri, stato e indicazione se è reale o stimato.
+
+Stati ammessi: VALID, PROXY, STALE, MISSING, INVALID.
+
+Se dati essenziali sono mancanti, invalidi o obsoleti, non generare un segnale operativo: mostrare “ANALISI NON VALIDA” o “ATTENDERE” e spiegare il motivo.
+
+Se Kraken non rende disponibile una metrica, mostrare N/D oppure una proxy esplicitamente etichettata. Non presentare mai una proxy come dato reale.
+
+================================================================
+5. INDICATORI QUANTITATIVI
+================================================================
+
+Implementare in un motore backend deterministico e versionato:
+- rolling median;
+- Savitzky-Golay causale/trailing: valore, velocità e accelerazione;
+- regressione lineare rolling e slope normalizzata;
+- ATR Wilder;
+- ADX, DI+ e DI-;
+- Relative Volume (RVOL);
+- VWAP;
+- Volume Delta e Cumulative Volume Delta (CVD), se i trade consentono di determinare l'aggressor side;
+- Open Interest;
+- Funding Rate;
+- Order Book Imbalance (OBI);
+- Volume Profile, se la granularità e i dati disponibili lo consentono.
+
+Distinguere CVD reale da proxy derivata dalle candele. La proxy non deve essere chiamata CVD reale.
+
+Calcolare RVOL confrontando il volume con una baseline di barre precedenti completate, evitando distorsioni dovute a una candela corrente ancora incompleta.
+
+Savitzky-Golay deve usare solo dati passati e una finestra trailing. Vietato qualsiasi look-ahead bias.
+
+Ogni indicatore deve avere test, parametri e versione formula.
+
+================================================================
+6. MODELLO CORE: BASE PINE SCRIPT Q-SCALP 1.0
+================================================================
+
+Usare come riferimento iniziale la strategia Pine Script v6 “Q-Scalp 1.0 - Crypto Quant” fornita dall'utente. Il codice originale contiene parti da riordinare e possibili duplicazioni: ricostruire una singola logica coerente, senza copiare alla cieca, e verificare la parità dei calcoli con test.
+
+Parametri iniziali:
+- medianLen = 5
+- sgLen = 9
+- regLen = 20
+- atrLen = 14
+- adxLen = 14
+- adxSmooth = 14
+- adxMin = 18
+- volLen = 20
+- rvolMin = 0.8
+- scoreThreshold = 0.45
+- riskPct = 0.5%
+- slATR = 1.2
+- tpATR = 1.8
+- cooldown = 3 barre
+
+Componenti:
+- medianPrice = mediana del close su 5 barre;
+- Savitzky-Golay quadratico trailing su finestra 9: valore, velocità, accelerazione;
+- ATR 14;
+- regressione lineare su 20 barre;
+- slopeNorm = regSlope / ATR;
+- trendUp se slopeNorm > 0.10;
+- trendDown se slopeNorm < -0.10;
+- marketTrending se ADX > 18;
+- RVOL basato su volume e media 20;
+- delta proxy originaria: volume * (2*close-high-low) / max(high-low, mintick), normalizzata per volume e smussata con EMA 5; deve restare etichettata PROXY;
+- VWAP su hlc3 e distanza normalizzata per ATR;
+- clamp dei punteggi nell'intervallo [-1, 1].
+
+Score:
+trendScore = clamp(slopeNorm / 0.30)
+sgScore = clamp((sgVelocity / ATR) / 0.15)
+deltaScore = clamp(deltaSmooth / 0.35)
+rvolScore = clamp((rvol - 1) / 1.5) * sign(deltaSmooth)
+vwapScore = clamp(vwapDistance / 0.50)
+
+quantScore = 0.25 * trendScore
+           + 0.25 * sgScore
+           + 0.20 * deltaScore
+           + 0.15 * rvolScore
+           + 0.15 * vwapScore
+
+Condizioni LONG iniziali:
+- quantScore > 0.45;
+- trendUp;
+- sgVelocity > 0;
+- sgAcceleration > 0;
+- ADX > 18;
+- RVOL >= 0.8;
+- close > VWAP.
+
+Condizioni SHORT simmetriche:
+- quantScore < -0.45;
+- trendDown;
+- sgVelocity < 0;
+- sgAcceleration < 0;
+- ADX > 18;
+- RVOL >= 0.8;
+- close < VWAP.
+
+Applicare cooldown di 3 barre per evitare segnali ripetuti.
+
+Questi parametri sono valori iniziali da validare, non garanzie di profitto né parametri già ottimizzati.
+
+================================================================
+7. MODELLO ADVANCED E QUANT SCORE
+================================================================
+
+Estendere il Core con CVD reale ove disponibile, OBI, Open Interest, Funding Rate, Volume Profile, liquidità, spread e coerenza tra timeframe 1m e 5m.
+
+Pesi iniziali Advanced da validare:
+- Savitzky-Golay: 20%;
+- regressione e regime: 20%;
+- CVD e volume: 20%;
+- OBI: 20%;
+- VWAP e Volume Profile: 10%;
+- Funding e Open Interest: 10%.
+
+Calcolare score LONG e SHORT separati, scala 0-100. Se una componente manca, rinormalizzare i pesi disponibili solo secondo regole esplicite e mostrare la copertura dati. Non nascondere le componenti mancanti.
+
+Il Quant Score rappresenta la convergenza dei fattori, NON una probabilità di profitto.
+
+Soglie iniziali illustrative da testare:
+- score direzionale almeno 75/100;
+- differenza LONG/SHORT almeno 15 punti;
+- copertura dati almeno 80%;
+- feed valido e aggiornato;
+- spread e liquidità entro limiti configurati.
+
+Se le condizioni non sono sufficienti, restituire ATTENDERE. Non forzare segnali.
+
+================================================================
+8. SEMAFORO E REPORT
+================================================================
+
+Semaforo:
+- VERDE: condizioni quantitative favorevoli, dati validi, timeframe coerenti e rapporto rischio/rendimento adeguato;
+- GIALLO: segnali misti, dati parziali o necessità di conferma;
+- ROSSO: condizioni sfavorevoli, rischio elevato, liquidità insufficiente, feed non valido o segnale invalidato.
+
+Il semaforo non deve dipendere dal solo score. Considerare qualità dati, spread, liquidità, volatilità, R/R e coerenza 1m/5m.
+
+Esiti:
+- LONG;
+- SHORT;
+- ATTENDERE;
+- ANALISI NON VALIDA.
+
+Il report deve spiegare in italiano semplice:
+- cosa sta succedendo;
+- perché viene indicato LONG, SHORT o ATTENDERE;
+- fattori a favore e contrari;
+- rischi e dati mancanti;
+- stato del feed e orario dell'ultimo aggiornamento.
+
+================================================================
+9. ENTRY, TRE TAKE PROFIT E STOP LOSS
+================================================================
+
+Per ogni segnale valido mostrare:
+- Entry price o entry zone;
+- Stop Loss (SL);
+- Take Profit 1 (TP1);
+- Take Profit 2 (TP2);
+- Take Profit 3 (TP3);
+- distanza percentuale dall'entry;
+- rapporto rischio/rendimento per ogni target;
+- motivazione dei livelli;
+- condizioni di invalidazione.
+
+I livelli devono essere calcolati dal backend con formule deterministiche e parametri versionati. Congelare l'ATR al momento della creazione del segnale: non usare ATR successivo per modificare retroattivamente i livelli.
+
+Esempio LONG:
+SL = Entry - kSL * EntryATR
+TP1 = Entry + kTP1 * EntryATR
+TP2 = Entry + kTP2 * EntryATR
+TP3 = Entry + kTP3 * EntryATR
+
+Per SHORT invertire le direzioni.
+
+I moltiplicatori kSL, kTP1, kTP2, kTP3 sono configurabili e devono essere validati con backtest. Considerare spread, commissioni, slippage, tick size, lot size, contract multiplier e valuta del contratto quando disponibili.
+
+Non mostrare livelli precisi se i dati non sono sufficienti.
+
+Stati del segnale:
+WATCHING, ACTIVE, INVALIDATED, TARGET_1_HIT, TARGET_2_HIT, TARGET_3_HIT, STOP_HIT, EXPIRED, AMBIGUOUS.
+
+Conservare immutabili i livelli e i parametri originari del segnale.
+
+================================================================
+10. PROBABILITÀ DI RAGGIUNGIMENTO TP E SL
+================================================================
+
+REQUISITO: il riepilogo deve indicare la probabilità percentuale che venga raggiunto ciascun Take Profit e lo Stop Loss.
+
+Mostrare:
+- P(TP1): probabilità stimata che TP1 venga toccato prima dello SL;
+- P(TP2): probabilità stimata che TP2 venga toccato prima dello SL;
+- P(TP3): probabilità stimata che TP3 venga toccato prima dello SL;
+- P(SL): probabilità stimata che SL venga toccato prima dei target.
+
+Non confondere queste probabilità con il Quant Score.
+
+Calcolare le probabilità solo da backtest e campioni storici comparabili, considerando strumento, direzione, timeframe, volatilità, regime di mercato, score, distanze entry/TP/SL, costi, spread e slippage.
+
+Validazione obbligatoria:
+- separazione cronologica training/validation/test;
+- walk-forward testing;
+- out-of-sample;
+- calibrazione delle probabilità;
+- intervalli di confidenza e numerosità campione;
+- controlli contro data leakage e overfitting.
+
+TP1, TP2 e TP3 sono eventi annidati: non sommare le percentuali. Esporre chiaramente la definizione e il denominatore.
+
+Se non ci sono dati o campioni sufficienti, mostrare N/D con motivazione. Non inventare percentuali e non mostrare esempi dimostrativi come risultati reali. Mostrare sempre numero di casi, periodo del campione e versione del modello probabilistico.
+
+================================================================
+11. STORICO PERSONALE DELLE PREVISIONI
+================================================================
+
+Funzione fondamentale.
+
+Ogni utente deve poter salvare una previsione con il pulsante “SALVA ANALISI”. Prevedere anche l'opzione di salvataggio automatico.
+
+Al salvataggio creare uno snapshot immutabile che contenga:
+- proprietario/utente;
+- strumento e contratto;
+- data e ora UTC;
+- direzione;
+- timeframe;
+- prezzo di riferimento;
+- indicatori e dati usati;
+- Quant Score LONG e SHORT;
+- copertura e qualità dati;
+- versione motore e parametri;
+- entry, SL, TP1, TP2, TP3;
+- probabilità e stato di validazione;
+- motivazioni, rischi e stato iniziale.
+
+Dopo il salvataggio, seguire virtualmente l'evoluzione del prezzo tramite dati pubblici e registrare il raggiungimento dei livelli. Il tracking è simulato e non dipende dall'apertura di un trade reale.
+
+Regole:
+- previsioni aperte escluse dal win rate delle concluse;
+- non modificare retroattivamente livelli, score o probabilità;
+- registrare timestamp di ogni evento;
+- gestire scadenza;
+- se TP e SL risultano toccati nella stessa candela OHLC e non si conosce l'ordine, segnare AMBIGUOUS; non scegliere arbitrariamente l'esito migliore;
+- usare trade più granulari per stabilire l'ordine quando disponibili;
+- definire e documentare regole univoche di valutazione;
+- prevenire doppio conteggio di previsioni duplicate/sovrapposte;
+- consentire filtri, ricerca ed esportazione;
+- ogni utente può accedere esclusivamente ai propri record.
+
+================================================================
+12. WIN RATE E STATISTICHE
+================================================================
+
+Dashboard statistiche personali:
+- totale previsioni;
+- previsioni concluse, aperte e ambigue;
+- win rate complessivo con definizione esplicita;
+- percentuale TP1 raggiunti;
+- percentuale TP2 raggiunti;
+- percentuale TP3 raggiunti;
+- percentuale SL raggiunti;
+- risultati BTC, ETH e SOL;
+- risultati LONG e SHORT;
+- risultati per timeframe 1m e 5m;
+- risultati per giorno, settimana, mese e periodo personalizzato;
+- andamento nel tempo;
+- confronto tra probabilità stimate e frequenze effettive.
+
+Definire esattamente quando una previsione è “vincente” (ad esempio TP1 raggiunto prima dello SL). Mostrare separatamente TP1/TP2/TP3 e SL. Escludere aperte e ambigue dal denominatore, ma mostrarne il numero.
+
+La performance delle previsioni non equivale al rendimento di un conto reale: Q-SCALP non conosce necessariamente dimensione della posizione, leva, esecuzione o commissioni effettive dell'utente.
+
+================================================================
+13. INTERFACCIA E FLUSSO UTENTE
+================================================================
+
+Tema scuro professionale, semplice e responsive.
+
+Schermata principale:
+- campo ticker BTC/ETH/SOL;
+- pulsante ANALIZZA;
+- timeframe 1m e 5m;
+- stato connessione Kraken;
+- timestamp ultimo aggiornamento;
+- semaforo;
+- LONG/SHORT/ATTENDERE;
+- Quant Score LONG/SHORT;
+- copertura dati;
+- sintesi in linguaggio semplice;
+- Entry, SL, TP1, TP2, TP3;
+- probabilità TP1/TP2/TP3/SL se validate, altrimenti N/D;
+- pulsante SALVA ANALISI.
+
+Navigazione:
+1. Dashboard / Analisi.
+2. Dettaglio segnale.
+3. Storico personale.
+4. Statistiche / Performance.
+5. Impostazioni.
+6. Account.
+
+Lo storico deve mostrare data, asset, direzione, score, entry, livello raggiunto e stato. Filtri per asset, direzione, timeframe, periodo e risultato.
+
+I dettagli tecnici devono essere consultabili ma non sovraccaricare la schermata principale. Aggiungere spiegazioni/tooltip per score, copertura, probabilità e livelli.
+
+Flusso:
+1. L'utente accede.
+2. Inserisce BTC, ETH o SOL.
+3. Preme ANALIZZA.
+4. Il sistema recupera i dati Kraken.
+5. Valida qualità, freschezza e copertura.
+6. Calcola indicatori e score.
+7. Determina LONG, SHORT o ATTENDERE.
+8. Calcola livelli se consentito.
+9. Mostra probabilità validate o N/D.
+10. L'utente salva la previsione.
+11. Q-SCALP ne segue virtualmente l'esito.
+12. Lo storico e le statistiche vengono aggiornati.
+
+================================================================
+14. ARCHITETTURA TECNOLOGICA SUGGERITA
+================================================================
+
+Frontend:
+- Next.js, React, TypeScript;
+- Tailwind CSS;
+- componenti accessibili e responsive;
+- TradingView Lightweight Charts, se utile;
+- tema scuro.
+
+Backend:
+- Python e FastAPI;
+- motore quantitativo separato dall'interfaccia;
+- WebSocket per aggiornamenti;
+- REST API per analisi, account, storico e statistiche.
+
+Librerie quantitative: Pandas, NumPy, SciPy, con formule controllate e testate.
+
+Database:
+- PostgreSQL;
+- TimescaleDB opzionale per serie temporali;
+- Redis opzionale per cache e code.
+
+Infrastruttura:
+- Docker;
+- logging strutturato;
+- monitoraggio;
+- backup e migrazioni database;
+- gestione sicura dei segreti.
+
+Moduli suggeriti:
+market_data_service
+instrument_mapping_service
+data_validation_service
+indicator_engine
+scoring_engine
+signal_engine
+trade_planning_engine
+probability_engine
+prediction_tracking_service
+backtesting_engine
+history_service
+performance_analytics_service
+user_auth_service
+reporting_service
+configuration_service
+audit_logging_service
+
+================================================================
+15. MODELLO DATI
+================================================================
+
+Prevedere almeno queste entità:
+
+users:
+id, email, password_hash o provider auth, created_at, account_status.
+
+instruments:
+id, user_facing_symbol, kraken_contract_id, contract_type, tick_size, lot_size, contract_multiplier, quote_currency, metadata_updated_at.
+
+market_candles:
+instrument_id, timeframe, timestamp, OHLCV, source, quality_status.
+
+market_trades:
+instrument_id, timestamp, price, quantity, side/aggressor_side se disponibile, source.
+
+orderbook_snapshots:
+instrument_id, timestamp, bids, asks, derived_imbalance, quality_status.
+
+indicator_snapshots:
+instrument_id, timeframe, timestamp, indicator_name, value, source, status, parameters, formula_version.
+
+prediction_records:
+id, user_id, instrument_id, created_at, direction, timeframe, reference_price, entry_price/zone, stop_loss, take_profit_1, take_profit_2, take_profit_3, quant_score_long, quant_score_short, data_coverage, data_quality, model_version, parameters_snapshot, probability_tp1, probability_tp2, probability_tp3, probability_sl, probability_model_version, probability_sample_count, probability_validation_status, explanation, initial_status, expiry_at.
+
+prediction_events:
+id, prediction_id, event_type, event_timestamp, observed_price, details.
+
+prediction_results:
+prediction_id, final_status, tp1_hit, tp2_hit, tp3_hit, sl_hit, ambiguous, time_to_first_event, evaluation_rule_version, closed_at.
+
+backtest_runs:
+id, model_version, instrument_id, timeframe, period_start, period_end, configuration, sample_count, metrics, validation_status, created_at.
+
+user_settings:
+user_id, preferred_timeframes, default_assets, display_preferences, notification_preferences.
+
+Applicare autorizzazioni e controlli di proprietà a ogni record personale. Un utente non deve poter leggere o modificare i record di altri utenti.
+
+================================================================
+16. API INTERNE SUGGERITE
+================================================================
+
+POST /api/analysis
+Riceve simbolo e parametri consentiti, recupera i dati, li valida e genera il report.
+
+GET /api/instruments
+Restituisce strumenti supportati e mapping aggiornato.
+
+GET /api/market/{symbol}
+Restituisce dati mercato e stato feed.
+
+GET /api/predictions
+Restituisce storico dell'utente autenticato con filtri.
+
+POST /api/predictions
+Salva uno snapshot immutabile.
+
+GET /api/predictions/{id}
+Restituisce dettaglio di una previsione appartenente all'utente.
+
+GET /api/performance
+Restituisce statistiche personali e definizioni metriche.
+
+GET /api/backtest/validation
+Restituisce stato di validazione del modello probabilistico, ove autorizzato.
+
+GET /api/settings e PUT /api/settings
+Leggono e aggiornano le impostazioni personali.
+
+Tutti gli endpoint devono verificare autenticazione, autorizzazioni, input, rate limit e proprietà dei record.
+
+================================================================
+17. BACKTESTING E VALIDAZIONE
+================================================================
+
+Metriche minime:
+- win rate con definizione esplicita;
+- frequenza TP1, TP2, TP3 e SL;
+- profit factor, se viene simulata una gestione economica;
+- expectancy;
+- rendimento medio in R;
+- drawdown massimo, se applicabile;
+- durata media del segnale;
+- risultati LONG/SHORT, per asset e timeframe;
+- numerosità campione e intervalli di confidenza;
+- costi, commissioni e slippage.
+
+Requisiti:
+- nessun look-ahead bias;
+- separazione cronologica training/validation/test;
+- walk-forward;
+- test out-of-sample;
+- regole per barre in cui vengono toccati sia SL sia TP;
+- simulazione dei costi realistici;
+- versionamento modello/configurazione;
+- test di equivalenza tra implementazione Python e strategia Pine Script, quando applicabile;
+- nessuna dichiarazione di redditività senza evidenza robusta.
+
+Non usare il periodo di test per ottimizzare parametri e poi dichiararlo validazione indipendente.
+
+================================================================
+18. SICUREZZA, PRIVACY E LIMITI
+================================================================
+
+- Nessun ordine automatico.
+- Nessuna chiave API privata Kraken.
+- Nessuna raccolta di password Kraken.
+- HTTPS in produzione.
+- Password con hashing sicuro o provider di autenticazione affidabile.
+- Sessioni e token sicuri.
+- Isolamento dei dati tra utenti.
+- Backup e ripristino.
+- Rate limiting.
+- Log senza dati sensibili.
+- Cancellazione account e gestione dati personali.
+- Informativa privacy e termini d'uso.
+- Dichiarare che l'app è uno strumento informativo e di supporto decisionale, non una garanzia di risultato né consulenza finanziaria personalizzata.
+
+================================================================
+19. ROADMAP
+================================================================
+
+FASE 1 — MVP:
+- registrazione/login;
+- dashboard responsive;
+- inserimento BTC/ETH/SOL;
+- dati pubblici Kraken Derivatives;
+- timeframe 1m e 5m;
+- validazione feed;
+- indicatori Core;
+- Quant Score e semaforo;
+- report LONG/SHORT/ATTENDERE;
+- Entry, SL e tre TP;
+- salvataggio analisi.
+
+FASE 2 — STORICO:
+- tracking virtuale;
+- rilevamento target/stop;
+- stati e scadenza;
+- storico personale;
+- statistiche e win rate;
+- filtri ed esportazione.
+
+FASE 3 — PROBABILITÀ:
+- backtesting;
+- validazione out-of-sample;
+- calibrazione;
+- probabilità TP1/TP2/TP3/SL;
+- N/D finché non validate;
+- confronto tra probabilità e risultati effettivi.
+
+FASE 4 — ADVANCED E DISTRIBUZIONE:
+- CVD reale ove disponibile;
+- OBI, OI, Funding e Volume Profile;
+- miglioramento modello;
+- PWA e pubblicazione mobile;
+- piani Free/Pro/Premium;
+- monitoraggio e scalabilità.
+
+================================================================
+20. CRITERI DI ACCETTAZIONE
+================================================================
+
+La prima versione è accettabile quando:
+1. Un utente può registrarsi e accedere.
+2. Può inserire BTC, ETH o SOL e richiedere un'analisi.
+3. Il sistema usa dati Kraken Derivatives verificati e mostra timestamp e qualità.
+4. Non inventa dati mancanti.
+5. Restituisce LONG, SHORT o ATTENDERE con motivazioni.
+6. Mostra Quant Score, copertura, semaforo, entry, SL e tre TP quando calcolabili.
+7. Mostra probabilità solo se validate; altrimenti N/D.
+8. L'utente può salvare una previsione.
+9. Lo snapshot salvato è immutabile.
+10. Il sistema segue virtualmente la previsione e registra gli eventi.
+11. Lo storico è privato per utente.
+12. Le statistiche distinguono TP1, TP2, TP3, SL, aperte e ambigue.
+13. Il win rate ha una definizione visibile e coerente.
+14. Nessuna funzione invia ordini a Kraken.
+15. L'app funziona su desktop e smartphone.
+
+================================================================
+21. ISTRUZIONI FINALI PER LO SVILUPPATORE / AI CODING AGENT
+================================================================
+
+Costruisci Q-SCALP come un prodotto reale, modulare, sicuro e testabile, non come una semplice schermata dimostrativa.
+
+Prima di implementare:
+- verifica documentazione ufficiale Kraken Derivatives ed endpoint effettivamente disponibili;
+- definisci mapping corretto dei contratti;
+- separa dati reali, proxy e dati mancanti;
+- documenta le formule;
+- individua e risolvi incoerenze del Pine Script originale;
+- definisci le regole di valutazione delle previsioni.
+
+Procedi per fasi, consegnando codice funzionante, test, migrazioni database e istruzioni di avvio. Non simulare dati live senza etichettarli chiaramente. In ambiente demo, ogni dato fittizio deve essere marcato DEMO.
+
+Non inventare probabilità di successo. Non dichiarare una strategia profittevole senza backtest robusti e validazione out-of-sample.
+
+Non aggiungere funzioni di trading automatico. Q-SCALP deve restare esclusivamente un'app di analisi, previsione, tracking virtuale e statistiche.
+
+Priorità:
+1. Affidabilità e qualità dei dati.
+2. Correttezza dei calcoli.
+3. Probabilità statisticamente validate.
+4. Storico immutabile e win rate trasparente.
+5. Interfaccia semplice e immediata.
+6. Sicurezza e isolamento degli account.
+
+FINE SPECIFICA

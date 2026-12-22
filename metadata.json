@@ -1,0 +1,6 @@
+{
+  "name": "Q-SCALP",
+  "description": "Quantitative crypto scalping analysis and virtual prediction tracker powered by Kraken Derivatives public market data.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

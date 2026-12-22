@@ -1,0 +1,45 @@
+name: Q-SCALP Push Alerts (5m)
+
+on:
+  schedule:
+    # Runs every 5 minutes (free on GitHub Actions, no billing card required)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      move_threshold_pct:
+        description: "Soglia variazione percentuale (es. 1.2)"
+        required: false
+        default: "1.2"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qscalp-push-alerts
+  cancel-in-progress: false
+
+jobs:
+  check-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install monitor dependencies
+        working-directory: scripts
+        run: npm install --no-audit --no-fund
+
+      - name: Check Kraken Derivatives & send FCM pushes
+        working-directory: scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          MOVE_THRESHOLD_PCT: ${{ github.event.inputs.move_threshold_pct || '1.2' }}
+          COOLDOWN_MINUTES: "15"
+        run: node monitor_kraken_fcm.js

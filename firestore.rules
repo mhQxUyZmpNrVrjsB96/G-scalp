@@ -1,0 +1,138 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512)) &&
+             data.preferredTimeframe in ['1m', '5m'] &&
+             data.defaultAsset is string && data.defaultAsset.size() >= 1 && data.defaultAsset.size() <= 20 && data.defaultAsset.matches('^[A-Z0-9_\\-]+$') &&
+             data.autoSave is bool &&
+             data.kSl is number && data.kSl >= 0.5 && data.kSl <= 5.0 &&
+             data.kTp1 is number && data.kTp1 >= 0.5 && data.kTp1 <= 10.0 &&
+             data.kTp2 is number && data.kTp2 >= 0.5 && data.kTp2 <= 15.0 &&
+             data.kTp3 is number && data.kTp3 >= 0.5 && data.kTp3 <= 20.0 &&
+             (!('favoriteTickers' in data) || (data.favoriteTickers is list && data.favoriteTickers.size() <= 30)) &&
+             (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+             (!('notificationScope' in data) || data.notificationScope in ['FAVORITES', 'ALL']) &&
+             (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 4096));
+    }
+
+    function isValidPredictionRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 20 && data.symbol.matches('^[A-Z0-9_\\-]+$') &&
+             data.contractId is string && data.contractId.size() >= 3 && data.contractId.size() <= 32 &&
+             data.timeframe in ['1m', '5m'] &&
+             data.direction in ['LONG', 'SHORT', 'ATTENDERE', 'INVALID'] &&
+             data.trafficLight in ['GREEN', 'YELLOW', 'RED'] &&
+             data.referencePrice is number && data.referencePrice > 0 &&
+             data.entryPrice is number && data.entryPrice >= 0 &&
+             data.stopLoss is number && data.stopLoss >= 0 &&
+             data.tp1 is number && data.tp1 >= 0 &&
+             data.tp2 is number && data.tp2 >= 0 &&
+             data.tp3 is number && data.tp3 >= 0 &&
+             data.quantScoreLong is int && data.quantScoreLong >= 0 && data.quantScoreLong <= 100 &&
+             data.quantScoreShort is int && data.quantScoreShort >= 0 && data.quantScoreShort <= 100 &&
+             data.dataCoverage is int && data.dataCoverage >= 0 && data.dataCoverage <= 100 &&
+             data.dataQuality in ['VALID', 'PROXY', 'STALE', 'MISSING', 'INVALID'] &&
+             data.modelVersion is string && data.modelVersion.size() >= 1 && data.modelVersion.size() <= 40 &&
+             data.probValidationStatus in ['UNVALIDATED_ND', 'VALIDATED'] &&
+             (!('probTp1' in data) || (data.probTp1 is number && data.probTp1 >= 0.0 && data.probTp1 <= 100.0)) &&
+             (!('probTp2' in data) || (data.probTp2 is number && data.probTp2 >= 0.0 && data.probTp2 <= 100.0)) &&
+             (!('probTp3' in data) || (data.probTp3 is number && data.probTp3 >= 0.0 && data.probTp3 <= 100.0)) &&
+             (!('probSl' in data) || (data.probSl is number && data.probSl >= 0.0 && data.probSl <= 100.0)) &&
+             data.explanation is string && data.explanation.size() <= 2000 &&
+             data.risks is string && data.risks.size() <= 1500 &&
+             data.indicatorSummary is string && data.indicatorSummary.size() <= 1500 &&
+             data.trackingStatus in ['WATCHING', 'ACTIVE', 'TARGET_1_HIT', 'TARGET_2_HIT', 'TARGET_3_HIT', 'STOP_HIT', 'EXPIRED', 'AMBIGUOUS', 'INVALIDATED'] &&
+             data.tp1Hit is bool &&
+             data.tp2Hit is bool &&
+             data.tp3Hit is bool &&
+             data.slHit is bool &&
+             data.ambiguous is bool &&
+             (!('lastCheckedPrice' in data) || (data.lastCheckedPrice is number && data.lastCheckedPrice >= 0)) &&
+             (!('lastEventNote' in data) || (data.lastEventNote is string && data.lastEventNote.size() <= 500)) &&
+             data.expiryEpochMs is int && data.expiryEpochMs > 0;
+    }
+
+    function isNonTerminalTrackingStatus(status) {
+      return status in ['WATCHING', 'ACTIVE', 'TARGET_1_HIT', 'TARGET_2_HIT'];
+    }
+
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'preferredTimeframe', 'defaultAsset', 'autoSave', 'kSl', 'kTp1', 'kTp2', 'kTp3', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'photoUrl', 'preferredTimeframe', 'defaultAsset', 'favoriteTickers', 'notificationsEnabled', 'notificationScope', 'fcmToken', 'autoSave', 'kSl', 'kTp1', 'kTp2', 'kTp3', 'createdAt', 'updatedAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoUrl', 'preferredTimeframe', 'defaultAsset', 'favoriteTickers', 'notificationsEnabled', 'notificationScope', 'fcmToken', 'autoSave', 'kSl', 'kTp1', 'kTp2', 'kTp3', 'updatedAt']);
+
+      allow delete: if isOwner(userId);
+
+      match /predictions/{predictionId} {
+        allow get: if isOwner(userId) && isValidId(predictionId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(predictionId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'symbol', 'contractId', 'timeframe', 'direction', 'trafficLight', 'referencePrice', 'entryPrice', 'stopLoss', 'tp1', 'tp2', 'tp3', 'quantScoreLong', 'quantScoreShort', 'dataCoverage', 'dataQuality', 'modelVersion', 'probValidationStatus', 'explanation', 'risks', 'indicatorSummary', 'trackingStatus', 'tp1Hit', 'tp2Hit', 'tp3Hit', 'slHit', 'ambiguous', 'expiryEpochMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'symbol', 'contractId', 'timeframe', 'direction', 'trafficLight', 'referencePrice', 'entryPrice', 'stopLoss', 'tp1', 'tp2', 'tp3', 'quantScoreLong', 'quantScoreShort', 'dataCoverage', 'dataQuality', 'modelVersion', 'probValidationStatus', 'probTp1', 'probTp2', 'probTp3', 'probSl', 'explanation', 'risks', 'indicatorSummary', 'trackingStatus', 'tp1Hit', 'tp2Hit', 'tp3Hit', 'slHit', 'ambiguous', 'lastCheckedPrice', 'lastEventNote', 'expiryEpochMs', 'createdAt', 'updatedAt']) &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         isValidPredictionRecord(incoming());
+
+        // Immutable snapshot: only virtual tracking outcome fields may update while non-terminal
+        allow update: if isOwner(userId) &&
+                         isValidId(predictionId) &&
+                         isValidPredictionRecord(incoming()) &&
+                         isNonTerminalTrackingStatus(existing().trackingStatus) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['trackingStatus', 'tp1Hit', 'tp2Hit', 'tp3Hit', 'slHit', 'ambiguous', 'lastCheckedPrice', 'lastEventNote', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(predictionId);
+      }
+    }
+  }
+}

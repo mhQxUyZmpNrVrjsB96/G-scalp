@@ -1,0 +1,11 @@
+{
+  "name": "qscalp-github-push-monitor",
+  "description": "Free 5-minute Kraken Derivatives market watcher sending real-time Firebase Cloud Messaging alerts.",
+  "private": true,
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}
