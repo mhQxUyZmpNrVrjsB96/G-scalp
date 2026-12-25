@@ -50,10 +50,8 @@ import com.example.auth.signOut
 import com.example.data.firebase.NotificationScope
 import com.example.data.firebase.UserProfile
 import com.example.domain.model.ContractSpec
-import com.example.domain.model.QuantModelParams
 import com.example.notifications.SignalNotificationHelper
 import com.example.ui.UiState
-import com.example.ui.components.AiRiskAdvisorCard
 import com.example.ui.theme.AcidLime
 import com.example.ui.theme.InkDark
 import com.example.ui.theme.InkMuted
@@ -193,22 +191,35 @@ fun SettingsAccountScreen(
                 }
             }
 
-            // AI Risk Parameter Optimizer Card (keeps user in full control)
+            // Automatic Structure-Based SL/TP Info Card
             item {
-                AiRiskAdvisorCard(
-                    currentParams = QuantModelParams(kSl = kSl, kTp1 = kTp1, kTp2 = kTp2, kTp3 = kTp3),
-                    aiState = aiSuggestionState,
-                    hasReport = hasAnalysisReport,
-                    onRequestAi = onRequestAiRiskParams,
-                    onApply = { suggestion ->
-                        kSl = suggestion.kSl
-                        kTp1 = suggestion.kTp1
-                        kTp2 = suggestion.kTp2
-                        kTp3 = suggestion.kTp3
-                        onApplyAiRiskSuggestion(suggestion)
-                    },
-                    onDismiss = onDismissAiRiskSuggestion
-                )
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.dp, AcidLime.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "SL e TP Automatici (Zero Click)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = AcidLime
+                        )
+                        Text(
+                            text = "I livelli di Stop Loss e Take Profit non usano più moltiplicatori fissi manuali: vengono ricalcolati e applicati automaticamente ad ogni analisi su:",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = InkWhite
+                        )
+                        Text(
+                            text = "• Swing High / Swing Low (1m e HTF 5m)\n• Floor Pivot Points (P, R1–R3, S1–S3)\n• Volume Profile (POC, VAH, VAL) & VWAP\n• Muri di liquidità Order Book L2 (front-run TP)\n• Estensioni Fibonacci (1.272, 1.618, 2.618)\n• Buffer dinamico ATR Wilder + Spread",
+                            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 18.sp),
+                            color = InkMuted
+                        )
+                    }
+                }
             }
 
             // Quantitative Parameters Card
@@ -366,33 +377,6 @@ fun SettingsAccountScreen(
                             )
                         }
 
-                        HorizontalDivider(color = ObsidianHairline)
-
-                        MultiplierSlider(
-                            label = "Stop Loss (kSL × ATR)",
-                            value = kSl,
-                            range = 0.6f..3.0f,
-                            onChange = { kSl = it }
-                        )
-                        MultiplierSlider(
-                            label = "Take Profit 1 (kTP1 × ATR)",
-                            value = kTp1,
-                            range = 1.0f..4.0f,
-                            onChange = { kTp1 = it }
-                        )
-                        MultiplierSlider(
-                            label = "Take Profit 2 (kTP2 × ATR)",
-                            value = kTp2,
-                            range = 1.5f..6.0f,
-                            onChange = { kTp2 = it }
-                        )
-                        MultiplierSlider(
-                            label = "Take Profit 3 (kTP3 × ATR)",
-                            value = kTp3,
-                            range = 2.0f..8.0f,
-                            onChange = { kTp3 = it }
-                        )
-
                         Button(
                             onClick = {
                                 onSaveSettings(
@@ -412,7 +396,7 @@ fun SettingsAccountScreen(
                                 .height(48.dp)
                                 .testTag("save_settings_button")
                         ) {
-                            Text("Salva Parametri", fontWeight = FontWeight.Bold)
+                            Text("Salva Preferenze", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

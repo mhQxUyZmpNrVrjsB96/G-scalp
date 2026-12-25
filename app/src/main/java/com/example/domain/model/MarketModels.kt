@@ -189,7 +189,13 @@ data class TradeLevels(
     val entryAtr: Double,
     val tickSize: Double,
     val invalidationCondition: String,
-    val levelRationale: String
+    val levelRationale: String,
+    val slMethod: String = "Swing + ATR",
+    val tp1Method: String = "Resistenza + R:R",
+    val tp2Method: String = "Pivot / Swing",
+    val tp3Method: String = "Fib 1.618",
+    val isBiasProjection: Boolean = false,
+    val projectionDirection: SignalDirection = SignalDirection.ATTENDERE
 )
 
 data class ProbabilityEstimate(

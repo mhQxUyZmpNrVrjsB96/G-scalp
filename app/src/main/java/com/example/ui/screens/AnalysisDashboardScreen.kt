@@ -79,8 +79,8 @@ import com.example.domain.model.TrafficLight
 import com.example.domain.quant.QuantIndicatorEngine
 import com.example.ui.QScalpUiState
 import com.example.ui.UiState
-import com.example.ui.components.AiRiskAdvisorCard
 import com.example.ui.components.AssetBadge
+import com.example.ui.components.AutoLevelsEngineCard
 import com.example.ui.components.FactorsAndRisksCard
 import com.example.ui.components.FavoritesWatchlistSection
 import com.example.ui.components.IndicatorsBreakdownCard
@@ -673,21 +673,45 @@ private fun SignalSummaryAndLevelsBlock(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AssetBadge(symbol = report.ticker, size = 34.dp)
-                Column {
-                    Text(
-                        text = "Esito: ${if (report.direction == SignalDirection.INVALID) "ANALISI NON VALIDA" else report.direction.name}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = InkWhite
-                    )
-                    Text(
-                        text = "Timeframe ${report.timeframe.code} · Modello ${report.modelVersion}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkMuted
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    AssetBadge(symbol = report.ticker, size = 34.dp)
+                    Column {
+                        Text(
+                            text = "Esito: ${if (report.direction == SignalDirection.INVALID) "ANALISI NON VALIDA" else report.direction.name}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkWhite
+                        )
+                        Text(
+                            text = "Timeframe ${report.timeframe.code} · Modello ${report.modelVersion}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkMuted
+                        )
+                    }
+                }
+                report.levels?.let { lvl ->
+                    val badgeColor = if (lvl.isBiasProjection) SignalYellow else AcidLime
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = badgeColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = if (lvl.isBiasProjection) "AUTO · BIAS ${lvl.projectionDirection.name}" else "AUTO · LIVE",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = badgeColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
+                            ),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
@@ -700,11 +724,18 @@ private fun SignalSummaryAndLevelsBlock(
             report.levels?.let { lvl ->
                 HorizontalDivider(color = ObsidianHairline)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (lvl.isBiasProjection) {
+                        Text(
+                            text = "Livelli SL/TP automatici stimati sul bias ${lvl.projectionDirection.name} (setup non ancora confermato VERDE).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SignalYellow
+                        )
+                    }
                     LevelRow("Entry Zone", "${QuantIndicatorEngine.formatPrice(lvl.entryZoneLow)} - ${QuantIndicatorEngine.formatPrice(lvl.entryZoneHigh)}", "ATR ${QuantIndicatorEngine.formatPrice(lvl.entryAtr)}", AcidLime)
-                    LevelRow("Stop Loss", QuantIndicatorEngine.formatPrice(lvl.stopLoss), String.format(Locale.US, "-%.2f%%", lvl.slDistancePct), SignalRed)
-                    LevelRow("Take Profit 1", QuantIndicatorEngine.formatPrice(lvl.tp1), String.format(Locale.US, "+%.2f%% · R:R %.2f", lvl.tp1DistancePct, lvl.rrTp1), SignalGreen)
-                    LevelRow("Take Profit 2", QuantIndicatorEngine.formatPrice(lvl.tp2), String.format(Locale.US, "+%.2f%% · R:R %.2f", lvl.tp2DistancePct, lvl.rrTp2), SignalGreen)
-                    LevelRow("Take Profit 3", QuantIndicatorEngine.formatPrice(lvl.tp3), String.format(Locale.US, "+%.2f%% · R:R %.2f", lvl.tp3DistancePct, lvl.rrTp3), AcidLime)
+                    LevelRow("Stop Loss", QuantIndicatorEngine.formatPrice(lvl.stopLoss), String.format(Locale.US, "-%.2f%% · %s", lvl.slDistancePct, lvl.slMethod), SignalRed)
+                    LevelRow("Take Profit 1", QuantIndicatorEngine.formatPrice(lvl.tp1), String.format(Locale.US, "+%.2f%% · R:R %.2f · %s", lvl.tp1DistancePct, lvl.rrTp1, lvl.tp1Method), SignalGreen)
+                    LevelRow("Take Profit 2", QuantIndicatorEngine.formatPrice(lvl.tp2), String.format(Locale.US, "+%.2f%% · R:R %.2f · %s", lvl.tp2DistancePct, lvl.rrTp2, lvl.tp2Method), SignalGreen)
+                    LevelRow("Take Profit 3", QuantIndicatorEngine.formatPrice(lvl.tp3), String.format(Locale.US, "+%.2f%% · R:R %.2f · %s", lvl.tp3DistancePct, lvl.rrTp3, lvl.tp3Method), AcidLime)
                 }
             }
 
@@ -978,14 +1009,7 @@ fun SignalDetailView(
             }
 
             item {
-                AiRiskAdvisorCard(
-                    currentParams = currentParams,
-                    aiState = aiSuggestionState,
-                    hasReport = true,
-                    onRequestAi = onRequestAiRiskParams,
-                    onApply = onApplyAiRiskSuggestion,
-                    onDismiss = onDismissAiRiskSuggestion
-                )
+                AutoLevelsEngineCard(report = report)
             }
 
             if (report.marketSnapshot != null) {

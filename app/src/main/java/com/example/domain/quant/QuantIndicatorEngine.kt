@@ -264,14 +264,27 @@ object QuantIndicatorEngine {
             else -> DataStatus.VALID
         }
 
-        val levels = if (direction == SignalDirection.LONG || direction == SignalDirection.SHORT) {
-            buildTradeLevels(
+        val levels = if (direction != SignalDirection.INVALID) {
+            val isProjected = direction == SignalDirection.ATTENDERE
+            val isLongLevels = when (direction) {
+                SignalDirection.LONG -> true
+                SignalDirection.SHORT -> false
+                else -> quantScoreLong >= quantScoreShort
+            }
+            buildAdaptiveStructureLevels(
                 entry = refPrice,
                 atr = atr,
                 tickSize = bundle.contractSpec.tickSize,
-                isLong = direction == SignalDirection.LONG,
-                params = params,
-                vwap = vwap
+                isLong = isLongLevels,
+                primaryCandles = primaryCandles,
+                secondaryCandles = secondaryCandles,
+                orderBook = bundle.orderBook,
+                spreadPct = bundle.ticker.spreadPct,
+                vwap = vwap,
+                poc = poc,
+                adx = adxOut.adx,
+                rvol = rvol,
+                isBiasProjection = isProjected
             )
         } else null
 
@@ -450,36 +463,213 @@ object QuantIndicatorEngine {
         )
     }
 
-    private fun buildTradeLevels(
+    private data class PriceAnchor(val price: Double, val label: String, val priority: Int)
+    private data class VolumeProfileLevels(val poc: Double, val vah: Double, val valLow: Double)
+    private data class FloorPivots(
+        val pivot: Double,
+        val r1: Double,
+        val r2: Double,
+        val r3: Double,
+        val s1: Double,
+        val s2: Double,
+        val s3: Double
+    )
+
+    private fun buildAdaptiveStructureLevels(
         entry: Double,
         atr: Double,
         tickSize: Double,
         isLong: Boolean,
-        params: QuantModelParams,
-        vwap: Double
+        primaryCandles: List<Candle>,
+        secondaryCandles: List<Candle>,
+        orderBook: OrderBookSnapshot?,
+        spreadPct: Double?,
+        vwap: Double,
+        poc: Double,
+        adx: Double,
+        rvol: Double,
+        isBiasProjection: Boolean
     ): TradeLevels {
         val dir = if (isLong) 1.0 else -1.0
-        val sl = roundToTick(entry - dir * params.kSl * atr, tickSize)
-        val tp1 = roundToTick(entry + dir * params.kTp1 * atr, tickSize)
-        val tp2 = roundToTick(entry + dir * params.kTp2 * atr, tickSize)
-        val tp3 = roundToTick(entry + dir * params.kTp3 * atr, tickSize)
-        val zonePad = 0.15 * atr
+        val safeAtr = atr.coerceAtLeast(tickSize * 2.0)
+        val spreadAbs = ((spreadPct ?: 0.04) / 100.0) * entry
+        val volatilityBump = if (adx >= 28.0 || rvol >= 1.5) 0.10 * safeAtr else 0.0
+        val stopBuffer = 0.25 * safeAtr + spreadAbs + volatilityBump
+
+        val minSlDist = max(0.85 * safeAtr, max(spreadAbs * 3.0, tickSize * 4.0))
+        val maxSlDist = min(2.60 * safeAtr, entry * 0.025).coerceAtLeast(minSlDist + tickSize * 2.0)
+
+        // --- 1. STOP LOSS: Swing structure + L2 Liquidity Wall + ATR/Spread buffer ---
+        val swingWindow = primaryCandles.takeLast(45)
+        val secSwingWindow = secondaryCandles.takeLast(24)
+
+        val structuralSlCandidates = mutableListOf<PriceAnchor>()
+        if (isLong) {
+            detectSwingLows(swingWindow).filter { it < entry }.forEach {
+                structuralSlCandidates.add(PriceAnchor(it - stopBuffer, "Swing Low 1m + ATR", priority = 2))
+            }
+            detectSwingLows(secSwingWindow).filter { it < entry }.forEach {
+                structuralSlCandidates.add(PriceAnchor(it - stopBuffer, "Swing Low HTF + ATR", priority = 3))
+            }
+            val recentLow = swingWindow.takeLast(12).minOfOrNull { it.low }
+            if (recentLow != null && recentLow < entry) {
+                structuralSlCandidates.add(PriceAnchor(recentLow - stopBuffer, "Minimo locale + ATR", priority = 1))
+            }
+            findOrderBookWall(orderBook, entry, wantBelow = true, atr = safeAtr)?.let { wall ->
+                structuralSlCandidates.add(PriceAnchor(wall - 0.18 * safeAtr - spreadAbs, "Muro Bid L2 + buffer", priority = 4))
+            }
+        } else {
+            detectSwingHighs(swingWindow).filter { it > entry }.forEach {
+                structuralSlCandidates.add(PriceAnchor(it + stopBuffer, "Swing High 1m + ATR", priority = 2))
+            }
+            detectSwingHighs(secSwingWindow).filter { it > entry }.forEach {
+                structuralSlCandidates.add(PriceAnchor(it + stopBuffer, "Swing High HTF + ATR", priority = 3))
+            }
+            val recentHigh = swingWindow.takeLast(12).maxOfOrNull { it.high }
+            if (recentHigh != null && recentHigh > entry) {
+                structuralSlCandidates.add(PriceAnchor(recentHigh + stopBuffer, "Massimo locale + ATR", priority = 1))
+            }
+            findOrderBookWall(orderBook, entry, wantBelow = false, atr = safeAtr)?.let { wall ->
+                structuralSlCandidates.add(PriceAnchor(wall + 0.18 * safeAtr + spreadAbs, "Muro Ask L2 + buffer", priority = 4))
+            }
+        }
+
+        val validSlAnchors = structuralSlCandidates.filter { cand ->
+            val dist = abs(entry - cand.price)
+            dist in minSlDist..maxSlDist
+        }
+
+        val chosenSl = validSlAnchors
+            .sortedWith(compareByDescending<PriceAnchor> { it.priority }.thenBy { abs(entry - it.price) })
+            .firstOrNull()
+            ?: run {
+                val fallbackDist = (1.30 * safeAtr + volatilityBump).coerceIn(minSlDist, maxSlDist)
+                PriceAnchor(entry - dir * fallbackDist, "ATR volatilità + spread", priority = 0)
+            }
+
+        val sl = roundToTick(chosenSl.price, tickSize)
+        val riskDist = abs(entry - sl).coerceAtLeast(tickSize * 2.0)
+
+        // --- 2. TAKE PROFIT 1 / 2 / 3: Confluence of Swings, Pivots, VP (POC/VAH/VAL), VWAP, L2 Walls, Fibonacci ---
+        val vp = computeVolumeProfileLevels(primaryCandles.takeLast(80))
+        val pivots = computeFloorPivots(primaryCandles.takeLast(96))
+        val targetCandidates = mutableListOf<PriceAnchor>()
+
+        fun addIfAhead(rawPrice: Double, label: String, priority: Int, frontRunFactor: Double = 0.06) {
+            val isAhead = if (isLong) rawPrice > entry else rawPrice < entry
+            if (!isAhead || rawPrice <= 0.0) return
+            val dist = abs(rawPrice - entry)
+            val frontRun = min(dist * 0.08, safeAtr * frontRunFactor)
+            val adjusted = if (isLong) rawPrice - frontRun else rawPrice + frontRun
+            if ((isLong && adjusted > entry) || (!isLong && adjusted < entry)) {
+                targetCandidates.add(PriceAnchor(adjusted, label, priority))
+            }
+        }
+
+        // Order Book opposing liquidity walls (highest fill priority)
+        findOrderBookWall(orderBook, entry, wantBelow = !isLong, atr = safeAtr)?.let { wall ->
+            addIfAhead(wall, if (isLong) "Muro Ask L2" else "Muro Bid L2", priority = 5, frontRunFactor = 0.12)
+        }
+
+        // Structural swings
+        val swingHighs = detectSwingHighs(primaryCandles.takeLast(60)) + detectSwingHighs(secondaryCandles.takeLast(30))
+        val swingLows = detectSwingLows(primaryCandles.takeLast(60)) + detectSwingLows(secondaryCandles.takeLast(30))
+        if (isLong) {
+            swingHighs.forEach { addIfAhead(it, "Swing High", priority = 4, frontRunFactor = 0.08) }
+        } else {
+            swingLows.forEach { addIfAhead(it, "Swing Low", priority = 4, frontRunFactor = 0.08) }
+        }
+
+        // Classic Floor Pivots
+        if (pivots != null) {
+            addIfAhead(pivots.pivot, "Pivot P", priority = 3)
+            if (isLong) {
+                addIfAhead(pivots.r1, "Pivot R1", priority = 4)
+                addIfAhead(pivots.r2, "Pivot R2", priority = 4)
+                addIfAhead(pivots.r3, "Pivot R3", priority = 3)
+            } else {
+                addIfAhead(pivots.s1, "Pivot S1", priority = 4)
+                addIfAhead(pivots.s2, "Pivot S2", priority = 4)
+                addIfAhead(pivots.s3, "Pivot S3", priority = 3)
+            }
+        }
+
+        // Volume Profile & VWAP magnets
+        addIfAhead(poc, "Volume POC", priority = 4)
+        addIfAhead(vp.vah, "Val. Area High", priority = 3)
+        addIfAhead(vp.valLow, "Val. Area Low", priority = 3)
+        addIfAhead(vwap, "VWAP", priority = 3)
+
+        // Fibonacci extensions from recent impulse leg (or risk leg fallback)
+        val legLow = swingWindow.takeLast(24).minOfOrNull { it.low } ?: (entry - riskDist)
+        val legHigh = swingWindow.takeLast(24).maxOfOrNull { it.high } ?: (entry + riskDist)
+        val impulseRange = max(legHigh - legLow, riskDist)
+        addIfAhead(entry + dir * impulseRange * 0.618, "Fib 0.618", priority = 2, frontRunFactor = 0.0)
+        addIfAhead(entry + dir * impulseRange * 1.272, "Fib 1.272", priority = 3, frontRunFactor = 0.0)
+        addIfAhead(entry + dir * impulseRange * 1.618, "Fib 1.618", priority = 3, frontRunFactor = 0.0)
+        addIfAhead(entry + dir * impulseRange * 2.618, "Fib 2.618", priority = 2, frontRunFactor = 0.0)
+
+        val sortedTargets = targetCandidates.sortedBy { abs(it.price - entry) }
+
+        fun pickTarget(minDist: Double, maxDist: Double, fallbackDist: Double, fallbackLabel: String): PriceAnchor {
+            val inBand = sortedTargets.filter {
+                val d = abs(it.price - entry)
+                d in minDist..maxDist
+            }
+            if (inBand.isNotEmpty()) {
+                return inBand.sortedWith(
+                    compareByDescending<PriceAnchor> { it.priority }.thenBy { abs(it.price - entry) }
+                ).first()
+            }
+            return PriceAnchor(entry + dir * fallbackDist, fallbackLabel, priority = 0)
+        }
+
+        val runnerMult = if (adx >= 25.0) 3.10 else if (adx < 20.0) 2.40 else 2.80
+
+        val tp1Anchor = pickTarget(
+            minDist = max(1.15 * riskDist, spreadAbs * 4.0),
+            maxDist = max(1.85 * riskDist, 2.2 * safeAtr),
+            fallbackDist = max(1.30 * riskDist, 1.45 * safeAtr),
+            fallbackLabel = "R:R 1.3 · ATR"
+        )
+        val tp1 = roundToTick(tp1Anchor.price, tickSize)
+        val tp1Dist = abs(tp1 - entry)
+
+        val tp2Min = max(tp1Dist + max(0.55 * riskDist, 0.55 * safeAtr), 1.95 * riskDist)
+        val tp2Anchor = pickTarget(
+            minDist = tp2Min,
+            maxDist = max(tp2Min + 1.4 * riskDist, 3.8 * safeAtr),
+            fallbackDist = max(2.15 * riskDist, tp1Dist + 0.85 * safeAtr),
+            fallbackLabel = "R:R 2.2 · Struttura"
+        )
+        val tp2 = roundToTick(tp2Anchor.price, tickSize)
+        val tp2Dist = abs(tp2 - entry)
+
+        val tp3Min = max(tp2Dist + max(0.60 * riskDist, 0.65 * safeAtr), runnerMult * riskDist)
+        val tp3Anchor = pickTarget(
+            minDist = tp3Min,
+            maxDist = max(tp3Min + 2.2 * riskDist, 6.0 * safeAtr),
+            fallbackDist = max(runnerMult * riskDist, tp2Dist + 1.0 * safeAtr),
+            fallbackLabel = if (adx >= 25.0) "Estensione Trend" else "Fib 1.618"
+        )
+        val tp3 = roundToTick(tp3Anchor.price, tickSize)
+
+        val zonePad = 0.12 * safeAtr
         val zoneLow = roundToTick(entry - zonePad, tickSize)
         val zoneHigh = roundToTick(entry + zonePad, tickSize)
 
-        val riskDist = abs(entry - sl).coerceAtLeast(tickSize)
         val slPct = (abs(entry - sl) / entry) * 100.0
         val tp1Pct = (abs(tp1 - entry) / entry) * 100.0
         val tp2Pct = (abs(tp2 - entry) / entry) * 100.0
         val tp3Pct = (abs(tp3 - entry) / entry) * 100.0
 
         val inv = if (isLong) {
-            "Chiusura 1m sotto SL (${formatPrice(sl)}) o perdita netta del VWAP (${formatPrice(vwap)})."
+            "Chiusura sotto SL (${formatPrice(sl)}, ${chosenSl.label}) o perdita netta del VWAP (${formatPrice(vwap)})."
         } else {
-            "Chiusura 1m sopra SL (${formatPrice(sl)}) o recupero netto sopra VWAP (${formatPrice(vwap)})."
+            "Chiusura sopra SL (${formatPrice(sl)}, ${chosenSl.label}) o recupero netto sopra VWAP (${formatPrice(vwap)})."
         }
-        val rationale = "Livelli congelati con ATR(${params.atrLen})=${formatPrice(atr)} " +
-            "(kSL=${params.kSl}, kTP1=${params.kTp1}, kTP2=${params.kTp2}, kTP3=${params.kTp3}) arrotondati a tick $tickSize."
+        val modeTag = if (isBiasProjection) "Stima automatica su bias ${if (isLong) "LONG" else "SHORT"} (segnale non ancora confermato)." else "Livelli esecutivi automatici calcolati su struttura reale."
+        val rationale = "$modeTag SL: ${chosenSl.label} · TP1: ${tp1Anchor.label} · TP2: ${tp2Anchor.label} · TP3: ${tp3Anchor.label} · ATR(${formatPrice(safeAtr)})."
 
         return TradeLevels(
             entryPrice = roundToTick(entry, tickSize),
@@ -496,11 +686,119 @@ object QuantIndicatorEngine {
             rrTp1 = abs(tp1 - entry) / riskDist,
             rrTp2 = abs(tp2 - entry) / riskDist,
             rrTp3 = abs(tp3 - entry) / riskDist,
-            entryAtr = atr,
+            entryAtr = safeAtr,
             tickSize = tickSize,
             invalidationCondition = inv,
-            levelRationale = rationale
+            levelRationale = rationale,
+            slMethod = chosenSl.label,
+            tp1Method = tp1Anchor.label,
+            tp2Method = tp2Anchor.label,
+            tp3Method = tp3Anchor.label,
+            isBiasProjection = isBiasProjection,
+            projectionDirection = if (isLong) SignalDirection.LONG else SignalDirection.SHORT
         )
+    }
+
+    private fun detectSwingLows(candles: List<Candle>, wings: Int = 2): List<Double> {
+        if (candles.size < wings * 2 + 1) return emptyList()
+        val lows = mutableListOf<Double>()
+        for (i in wings until candles.size - wings) {
+            val center = candles[i].low
+            val isSwing = (i - wings..i + wings).all { idx -> idx == i || center <= candles[idx].low }
+            if (isSwing) lows.add(center)
+        }
+        return lows
+    }
+
+    private fun detectSwingHighs(candles: List<Candle>, wings: Int = 2): List<Double> {
+        if (candles.size < wings * 2 + 1) return emptyList()
+        val highs = mutableListOf<Double>()
+        for (i in wings until candles.size - wings) {
+            val center = candles[i].high
+            val isSwing = (i - wings..i + wings).all { idx -> idx == i || center >= candles[idx].high }
+            if (isSwing) highs.add(center)
+        }
+        return highs
+    }
+
+    private fun computeFloorPivots(candles: List<Candle>): FloorPivots? {
+        if (candles.size < 10) return null
+        val h = candles.maxOf { it.high }
+        val l = candles.minOf { it.low }
+        val c = candles.last().close
+        val range = h - l
+        if (range <= 0.0) return null
+        val p = (h + l + c) / 3.0
+        return FloorPivots(
+            pivot = p,
+            r1 = 2.0 * p - l,
+            r2 = p + range,
+            r3 = h + 2.0 * (p - l),
+            s1 = 2.0 * p - h,
+            s2 = p - range,
+            s3 = l - 2.0 * (h - p)
+        )
+    }
+
+    private fun computeVolumeProfileLevels(candles: List<Candle>, bins: Int = 24): VolumeProfileLevels {
+        if (candles.isEmpty()) return VolumeProfileLevels(0.0, 0.0, 0.0)
+        val minLow = candles.minOf { it.low }
+        val maxHigh = candles.maxOf { it.high }
+        val span = maxHigh - minLow
+        if (span <= 0.0) {
+            val p = candles.last().close
+            return VolumeProfileLevels(p, p, p)
+        }
+        val step = span / bins
+        val bucketVol = DoubleArray(bins)
+        for (c in candles) {
+            val hlc3 = (c.high + c.low + c.close) / 3.0
+            val idx = ((hlc3 - minLow) / step).toInt().coerceIn(0, bins - 1)
+            bucketVol[idx] += c.volume
+        }
+        val totalVol = bucketVol.sum()
+        val pocIdx = bucketVol.indices.maxByOrNull { bucketVol[it] } ?: 0
+        var lowIdx = pocIdx
+        var highIdx = pocIdx
+        var accVol = bucketVol[pocIdx]
+        val targetVol = totalVol * 0.70
+        while (accVol < targetVol && (lowIdx > 0 || highIdx < bins - 1)) {
+            val nextLowVol = if (lowIdx > 0) bucketVol[lowIdx - 1] else -1.0
+            val nextHighVol = if (highIdx < bins - 1) bucketVol[highIdx + 1] else -1.0
+            if (nextHighVol >= nextLowVol && highIdx < bins - 1) {
+                highIdx++
+                accVol += bucketVol[highIdx]
+            } else if (lowIdx > 0) {
+                lowIdx--
+                accVol += bucketVol[lowIdx]
+            } else {
+                break
+            }
+        }
+        return VolumeProfileLevels(
+            poc = minLow + (pocIdx + 0.5) * step,
+            vah = minLow + (highIdx + 1.0) * step,
+            valLow = minLow + lowIdx * step
+        )
+    }
+
+    private fun findOrderBookWall(
+        orderBook: OrderBookSnapshot?,
+        entry: Double,
+        wantBelow: Boolean,
+        atr: Double
+    ): Double? {
+        if (orderBook == null || orderBook.status != DataStatus.VALID) return null
+        val levels = (if (wantBelow) orderBook.bids else orderBook.asks)
+            .take(20)
+            .filter { if (wantBelow) it.price < entry else it.price > entry }
+        if (levels.size < 3) return null
+        val sizes = levels.map { it.size }.sorted()
+        val medianSize = sizes[sizes.size / 2].coerceAtLeast(1e-8)
+        val wall = levels
+            .filter { it.size >= medianSize * 2.1 && abs(it.price - entry) <= atr * 4.0 }
+            .maxByOrNull { it.size }
+        return wall?.price
     }
 
     /**

@@ -1010,3 +1010,115 @@ private fun ParamCompareCell(
     }
 }
 
+@Composable
+fun AutoLevelsEngineCard(
+    report: AnalysisReport,
+    modifier: Modifier = Modifier
+) {
+    val lvl = report.levels ?: return
+    val dirLabel = if (lvl.projectionDirection.name == "SHORT") "SHORT" else "LONG"
+    val badgeText = if (lvl.isBiasProjection) "STIMA AUTO · BIAS $dirLabel" else "AUTO ESECUTIVO · $dirLabel"
+    val badgeColor = if (lvl.isBiasProjection) SignalYellow else AcidLime
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = ObsidianSurface,
+        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("auto_levels_engine_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Motore Automatico SL / TP",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkWhite
+                    )
+                    Text(
+                        text = "Struttura reale aggiornata in automatico ogni 30s",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkMuted
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = badgeColor.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = badgeColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        ),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = ObsidianHairline)
+
+            AutoAnchorRow("Stop Loss", QuantIndicatorEngine.formatPrice(lvl.stopLoss), lvl.slMethod, String.format(Locale.US, "-%.2f%%", lvl.slDistancePct), SignalRed)
+            AutoAnchorRow("Take Profit 1", QuantIndicatorEngine.formatPrice(lvl.tp1), lvl.tp1Method, String.format(Locale.US, "+%.2f%% · R:R %.2f", lvl.tp1DistancePct, lvl.rrTp1), SignalGreen)
+            AutoAnchorRow("Take Profit 2", QuantIndicatorEngine.formatPrice(lvl.tp2), lvl.tp2Method, String.format(Locale.US, "+%.2f%% · R:R %.2f", lvl.tp2DistancePct, lvl.rrTp2), SignalGreen)
+            AutoAnchorRow("Take Profit 3", QuantIndicatorEngine.formatPrice(lvl.tp3), lvl.tp3Method, String.format(Locale.US, "+%.2f%% · R:R %.2f", lvl.tp3DistancePct, lvl.rrTp3), AcidLime)
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianSurfaceElevated,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Parametri attivi: Swing High/Low (1m & HTF), Pivot Points (P/R1-R3/S1-S3), Volume Profile (POC/VAH/VAL), VWAP, Muri Order Book L2, Fibonacci (1.272/1.618/2.618), buffer ATR & Spread.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkMuted
+                    )
+                    Text(
+                        text = "Invalidazione: ${lvl.invalidationCondition}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SignalRed
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoAnchorRow(
+    title: String,
+    price: String,
+    method: String,
+    meta: String,
+    accent: Color
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = InkWhite)
+            Text(method, style = MaterialTheme.typography.labelSmall, color = InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(price, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = InkWhite))
+            Text(meta, style = MaterialTheme.typography.labelSmall, color = accent)
+        }
+    }
+}
+
+

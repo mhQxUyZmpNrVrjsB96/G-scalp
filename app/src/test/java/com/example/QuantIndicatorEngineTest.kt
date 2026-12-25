@@ -162,4 +162,66 @@ class QuantIndicatorEngineTest {
         assertEquals(1, snap?.topAsks?.size)
         assertEquals(60, snap?.candles1mCount)
     }
+
+    @Test
+    fun `automatic structure levels enforce valid ordering, profitable RR, and real method labels`() {
+        val nowMs = 1_700_000_000_000L
+        val candles = (0 until 80).map { i ->
+            val wave = kotlin.math.sin(i * 0.45) * 180.0
+            val base = 60_000.0 + i * 25.0 + wave
+            Candle(nowMs - (80 - i) * 60_000L, base - 25.0, base + 90.0, base - 90.0, base, 150.0 + (i % 5) * 40.0)
+        }
+        val last = candles.last().close
+        val ob = OrderBookSnapshot(
+            timestampMs = nowMs,
+            bids = listOf(
+                OrderBookLevel(last - 10.0, 5.0),
+                OrderBookLevel(last - 40.0, 6.0),
+                OrderBookLevel(last - 120.0, 85.0), // real bid support wall
+                OrderBookLevel(last - 200.0, 7.0)
+            ),
+            asks = listOf(
+                OrderBookLevel(last + 10.0, 5.0),
+                OrderBookLevel(last + 50.0, 6.0),
+                OrderBookLevel(last + 260.0, 95.0), // real ask resistance wall
+                OrderBookLevel(last + 380.0, 8.0)
+            ),
+            status = DataStatus.VALID
+        )
+        val bundle = MarketBundle(
+            contractSpec = ContractSpec("BTC", "BTC/USD Perpetual", "PF_XBTUSD", 0.5, 1.0, "USD", true),
+            ticker = MarketTickerSnapshot("PF_XBTUSD", last, last - 1.0, last + 1.0, 0.003, last, last, 0.0001, 50000.0, 1000000.0, 2.1, nowMs, DataStatus.VALID),
+            candles1m = candles,
+            candles5m = candles,
+            orderBook = ob,
+            trades = emptyList(),
+            candles1mStatus = DataStatus.VALID,
+            candles5mStatus = DataStatus.VALID,
+            tradesStatus = DataStatus.MISSING,
+            fetchedAtMs = nowMs,
+            connectionHealthy = true,
+            feedIssues = emptyList()
+        )
+
+        val report = QuantIndicatorEngine.analyze(bundle, Timeframe.M1, QuantModelParams(), nowMs)
+        val lvl = report.levels
+        assertTrue("Automatic levels should always be computed for non-invalid reports", lvl != null)
+        requireNotNull(lvl)
+
+        val isLong = lvl.projectionDirection == SignalDirection.LONG
+        if (isLong) {
+            assertTrue("LONG: SL < Entry", lvl.stopLoss < lvl.entryPrice)
+            assertTrue("LONG: Entry < TP1 < TP2 < TP3", lvl.entryPrice < lvl.tp1 && lvl.tp1 < lvl.tp2 && lvl.tp2 < lvl.tp3)
+        } else {
+            assertTrue("SHORT: SL > Entry", lvl.stopLoss > lvl.entryPrice)
+            assertTrue("SHORT: Entry > TP1 > TP2 > TP3", lvl.entryPrice > lvl.tp1 && lvl.tp1 > lvl.tp2 && lvl.tp2 > lvl.tp3)
+        }
+        assertTrue("TP1 R:R should cover fees and reward >= 1.1x", lvl.rrTp1 >= 1.10)
+        assertTrue("TP2 R:R > TP1 R:R", lvl.rrTp2 > lvl.rrTp1)
+        assertTrue("TP3 R:R > TP2 R:R", lvl.rrTp3 > lvl.rrTp2)
+        assertTrue("SL method should be non-blank", lvl.slMethod.isNotBlank())
+        assertTrue("TP1 method should be non-blank", lvl.tp1Method.isNotBlank())
+        assertTrue("TP2 method should be non-blank", lvl.tp2Method.isNotBlank())
+        assertTrue("TP3 method should be non-blank", lvl.tp3Method.isNotBlank())
+    }
 }
