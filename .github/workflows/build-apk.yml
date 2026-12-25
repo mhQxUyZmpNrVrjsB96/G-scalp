@@ -77,6 +77,22 @@ jobs:
           fi
           ls -lh debug.keystore
 
+      - name: Prepare google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Writing app/google-services.json from GOOGLE_SERVICES_JSON secret"
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          else
+            echo "ERROR: app/google-services.json non trovato nel repository e secret GOOGLE_SERVICES_JSON mancante."
+            echo "Aggiungi il secret GOOGLE_SERVICES_JSON in GitHub -> Settings -> Secrets and variables -> Actions (scaricando google-services.json da Firebase Console per com.aistudio.qscalp.vqrxkm)."
+            echo "Senza google-services.json l'APK si chiuderebbe all'avvio per Firebase non inizializzato."
+            exit 1
+          fi
+
       - name: Build Debug APK
         run: |
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
