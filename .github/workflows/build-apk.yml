@@ -56,13 +56,25 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Restore debug keystore
+      - name: Prepare debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ ! -f debug.keystore.base64 ]; then
-            echo "ERROR: debug.keystore.base64 not found."
-            exit 1
+          if [ -f debug.keystore.base64 ]; then
+            echo "Using repository debug.keystore.base64"
+            tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Using DEBUG_KEYSTORE_BASE64 secret"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > debug.keystore
+          else
+            echo "WARNING: debug.keystore.base64 not found; generating a fresh debug keystore."
+            echo "If Google Sign-In is needed on device, add the SHA-1 below to Firebase Console:"
+            keytool -genkeypair -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA1:|SHA256:" || true
           fi
-          tr -d '\n\r ' < debug.keystore.base64 | base64 -d > debug.keystore
           ls -lh debug.keystore
 
       - name: Build Debug APK
@@ -72,7 +84,7 @@ jobs:
             chmod +x gradlew
             ./gradlew :app:assembleDebug --no-daemon --stacktrace
           else
-            echo "gradle-wrapper.jar missing; checking out Gradle 9.3.1 fallback..."
+            echo "gradle-wrapper.jar missing; downloading Gradle 9.3.1 fallback..."
             curl -sSL -o /tmp/gradle-9.3.1-bin.zip https://services.gradle.org/distributions/gradle-9.3.1-bin.zip
             unzip -q /tmp/gradle-9.3.1-bin.zip -d /tmp
             /tmp/gradle-9.3.1/bin/gradle :app:assembleDebug --no-daemon --stacktrace
